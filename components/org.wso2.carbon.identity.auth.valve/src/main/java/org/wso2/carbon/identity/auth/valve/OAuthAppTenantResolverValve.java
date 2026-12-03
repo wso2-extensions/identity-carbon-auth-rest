@@ -40,6 +40,7 @@ import org.wso2.carbon.identity.oauth2.util.OAuth2Util;
 import org.wso2.carbon.utils.multitenancy.MultitenantUtils;
 
 import java.io.IOException;
+import java.net.URI;
 import java.text.ParseException;
 import java.util.Optional;
 
@@ -61,16 +62,24 @@ public class OAuthAppTenantResolverValve extends ValveBase {
 
     private static final Log LOG = LogFactory.getLog(OAuthAppTenantResolverValve.class);
     private static final int INVALID_TENANT_ID = -1;
-    private static String oAuthServerBaseURL = null;
-    private static String oAuth2ServerBaseURL = null;
+    private static final String USERINFO_PATH = "/userinfo";
+    private static String oAuthContextPath = null;
+    private static String oAuth2ContextPath = null;
 
     @Override
     public void invoke(Request request, Response response) throws IOException, ServletException {
 
         boolean newTenantFlowStarted = false;
         try {
-            String clientId = isOAuthRequest(request) ? extractClientIDFromOauthRequest(request)
-                    : extractClientIDFromAuthzHeader(request);
+            String clientId;
+            if (!isOAuthRequest(request)) {
+                clientId = extractClientIDFromAuthzHeader(request);
+            } else if (isUserInfoRequest(request)) {
+                // The userinfo endpoint reads the request body itself, so request parameters are not read here.
+                clientId = extractClientIDFromBearerJWT(request);
+            } else {
+                clientId = extractClientIDFromOauthRequest(request);
+            }
 
             String appTenant = "";
             OAuthAppDO oAuthAppDO = null;
@@ -185,16 +194,8 @@ public class OAuthAppTenantResolverValve extends ValveBase {
      */
     private String extractClientIDFromAuthzHeader(Request request) {
 
-        String bearerToken = null;
+        String bearerToken = getBearerToken(request);
         String clientId = "";
-        try {
-            bearerToken = OAuth2Util.extractBearerTokenFromAuthzHeader(request);
-        } catch (OAuthClientAuthnException e) {
-            if (LOG.isDebugEnabled()) {
-                LOG.debug("Error while extracting token from authorization header.", e);
-            }
-        }
-
         if (StringUtils.isNotBlank(bearerToken)) {
             if (OAuth2Util.isJWT(bearerToken)) {
                 clientId =  resolveClientIdFromJWT(bearerToken);
@@ -204,6 +205,28 @@ public class OAuthAppTenantResolverValve extends ValveBase {
         }
 
         return clientId;
+    }
+
+    /**
+     * Client ID of a JWT Bearer token. Opaque tokens are left to the endpoint, which resolves them without a tenant.
+     */
+    private String extractClientIDFromBearerJWT(Request request) {
+
+        String bearerToken = getBearerToken(request);
+        return StringUtils.isNotBlank(bearerToken) && OAuth2Util.isJWT(bearerToken) ?
+                resolveClientIdFromJWT(bearerToken) : "";
+    }
+
+    private String getBearerToken(Request request) {
+
+        try {
+            return OAuth2Util.extractBearerTokenFromAuthzHeader(request);
+        } catch (OAuthClientAuthnException e) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("Error while extracting token from authorization header.", e);
+            }
+            return null;
+        }
     }
 
     /**
@@ -283,10 +306,28 @@ public class OAuthAppTenantResolverValve extends ValveBase {
      */
     private boolean isOAuthRequest(Request request) {
 
-        initBaseUrls();
-        String requestUrl = request.getRequestURL().toString();
-        return StringUtils.isNotEmpty(requestUrl) && (requestUrl.startsWith(oAuth2ServerBaseURL) ||
-                requestUrl.startsWith(oAuthServerBaseURL));
+        initContextPaths();
+        String contextPath = getMappedContextPath(request);
+        return contextPath != null && (contextPath.equals(oAuth2ContextPath) || contextPath.equals(oAuthContextPath));
+    }
+
+    /**
+     * Check whether the request is for the OAuth 2.0 userinfo endpoint.
+     */
+    private boolean isUserInfoRequest(Request request) {
+
+        initContextPaths();
+        String pathInfo = request.getPathInfo();
+        return pathInfo != null && (pathInfo.equals(USERINFO_PATH) || pathInfo.startsWith(USERINFO_PATH + "/"))
+                && oAuth2ContextPath.equals(getMappedContextPath(request));
+    }
+
+    /**
+     * Context path Tomcat mapped the request to. It does not depend on the request host, port or proxy context path.
+     */
+    private String getMappedContextPath(Request request) {
+
+        return request.getContext() == null ? null : request.getContext().getPath();
     }
 
     /**
@@ -297,8 +338,8 @@ public class OAuthAppTenantResolverValve extends ValveBase {
      */
     private boolean isOAuth10ARequest(Request request) {
 
-        String requestUrl = request.getRequestURL().toString();
-        return StringUtils.isNotEmpty(requestUrl) && requestUrl.startsWith(oAuthServerBaseURL);
+        initContextPaths();
+        return oAuthContextPath.equals(getMappedContextPath(request));
     }
 
     /**
@@ -312,15 +353,29 @@ public class OAuthAppTenantResolverValve extends ValveBase {
     }
 
     /**
-     * Initialize the base urls.
+     * Initialize the context paths of the OAuth endpoints.
      */
-    private void initBaseUrls() {
+    private void initContextPaths() {
 
-        if (StringUtils.isEmpty(oAuthServerBaseURL)) {
-            oAuthServerBaseURL = IdentityUtil.getServerURL("/oauth", true, true) + "/";
+        if (oAuthContextPath == null) {
+            oAuthContextPath = getContextPath("/oauth");
         }
-        if (StringUtils.isEmpty(oAuth2ServerBaseURL)) {
-            oAuth2ServerBaseURL = IdentityUtil.getServerURL("/oauth2", true, true) + "/";
+        if (oAuth2ContextPath == null) {
+            oAuth2ContextPath = getContextPath("/oauth2");
+        }
+    }
+
+    /**
+     * Context path of an OAuth endpoint, taken from the server URL so that a web context root is kept.
+     */
+    private static String getContextPath(String endpoint) {
+
+        String serverUrl = IdentityUtil.getServerURL(endpoint, false, true);
+        try {
+            return URI.create(serverUrl).getPath();
+        } catch (IllegalArgumentException e) {
+            LOG.warn("Could not read the path of the server URL: " + serverUrl + ". Using " + endpoint + ".", e);
+            return endpoint;
         }
     }
 }
