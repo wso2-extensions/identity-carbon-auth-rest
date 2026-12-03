@@ -28,6 +28,7 @@ import org.wso2.carbon.identity.custom.header.filter.internal.CustomHeaderDataHo
 import org.wso2.carbon.identity.custom.header.filter.model.Header;
 
 import java.io.IOException;
+import java.util.Collection;
 import java.util.List;
 
 import javax.servlet.Filter;
@@ -67,6 +68,11 @@ public class CustomHeaderFilter implements Filter {
                 // Convert resource to headers. There can be multiple headers in the resource.
                 List<Header> headerList = new ResourceToCustomHeader().apply(resource);
                 for (Header header : headerList) {
+                    /* The filter is invoked again for the same response when the request is internally
+                       forwarded. Skip the header if the same value is already present to avoid duplicate headers. */
+                    if (isHeaderValuePresent(httpResponse, header)) {
+                        continue;
+                    }
                     // Apply those headers to the response.
                     httpResponse.addHeader(header.getName(), header.getValue());
                 }
@@ -84,6 +90,15 @@ public class CustomHeaderFilter implements Filter {
             }
         }
         chain.doFilter(request, response);
+    }
+
+    private boolean isHeaderValuePresent(HttpServletResponse response, Header header) {
+
+        if (header.getName() == null || header.getValue() == null) {
+            return false;
+        }
+        Collection<String> existingValues = response.getHeaders(header.getName());
+        return existingValues != null && existingValues.contains(header.getValue());
     }
 
     @Override
