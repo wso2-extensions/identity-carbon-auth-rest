@@ -40,6 +40,7 @@ import org.wso2.carbon.identity.oauth2.client.authentication.OAuthClientAuthnExc
 import org.wso2.carbon.identity.oauth2.util.OAuth2Util;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.util.HashMap;
 import java.util.Map;
@@ -138,13 +139,28 @@ public class OAuthAppTenantResolverValveTest {
         oAuth2UtilStatic = mockStatic(OAuth2Util.class);
 
         oAuthAppTenantResolverValve = spy(new OAuthAppTenantResolverValve());
+        resetContextPaths();
+    }
+
+    private static void resetContextPaths() {
+
+        for (String name : new String[]{"oAuthContextPath", "oAuth2ContextPath"}) {
+            try {
+                Field field = OAuthAppTenantResolverValve.class.getDeclaredField(name);
+                field.setAccessible(true);
+                field.set(null, null);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        }
     }
 
     private void mockRequestUrl(String requestUrl) {
 
         String path = URI.create(requestUrl).getPath();
+        int end = path.indexOf('/', 1);
         Context context = mock(Context.class);
-        when(context.getPath()).thenReturn(path.substring(0, path.indexOf('/', 1)));
+        when(context.getPath()).thenReturn(end < 0 ? path : path.substring(0, end));
         when(request.getContext()).thenReturn(context);
     }
 
@@ -323,12 +339,43 @@ public class OAuthAppTenantResolverValveTest {
     }
 
     @Test
-    public void testInvokeFallsBackToBearerTokenForOAuthRequestWithoutClientId() throws Exception {
+    public void testInvokeDoesNotResolveTenantFromBearerTokenForOtherOAuthEndpoints() throws Exception {
 
-        mockRequestUrl("https://localhost:9443/oauth2/introspect");
-        when(request.getPathInfo()).thenReturn("/introspect");
+        // A Bearer header on endpoints such as JWKS must not select the tenant they answer for.
+        mockRequestUrl("https://localhost:9443/oauth2/jwks");
+        when(request.getPathInfo()).thenReturn("/jwks");
         oAuth2UtilStatic.when(() -> OAuth2Util.isBasicAuthorizationHeaderExists(request)).thenReturn(false);
         mockBearerJwtOfTenantApp();
+
+        invokeAppTenantResolverValve();
+
+        assertNull(capturedTenantFromNextValve.get());
+    }
+
+    @Test
+    public void testInvokeDoesNotResolveTenantForUserInfoWithOpaqueToken() throws Exception {
+
+        mockRequestUrl("https://localhost:9443/oauth2/userinfo");
+        when(request.getPathInfo()).thenReturn("/userinfo");
+        oAuth2UtilStatic.when(() -> OAuth2Util.extractBearerTokenFromAuthzHeader(request)).thenReturn("opaque-token");
+        oAuth2UtilStatic.when(() -> OAuth2Util.isJWT("opaque-token")).thenReturn(false);
+
+        invokeAppTenantResolverValve();
+
+        assertNull(capturedTenantFromNextValve.get());
+        verify(request, never()).getParameter(anyString());
+    }
+
+    @Test
+    public void testInvokeUsesDefaultContextPathWhenServerUrlCannotBeParsed() throws Exception {
+
+        identityUtilStatic.when(() -> IdentityUtil.getServerURL("/oauth2", false, true))
+                .thenReturn("https://is example.com:9443/oauth2");
+        mockRequestUrl("https://localhost:9443/oauth2/token");
+        when(request.getParameter(CLIENT_ID)).thenReturn(DUMMY_CLIENT_ID);
+        oAuth2UtilStatic.when(() -> OAuth2Util.getAppInformationByClientIdOnly(DUMMY_CLIENT_ID))
+                .thenReturn(oAuthAppDO);
+        oAuth2UtilStatic.when(() -> OAuth2Util.getTenantDomainOfOauthApp(oAuthAppDO)).thenReturn(TENANT_DOMAIN);
 
         invokeAppTenantResolverValve();
 

@@ -72,15 +72,13 @@ public class OAuthAppTenantResolverValve extends ValveBase {
         boolean newTenantFlowStarted = false;
         try {
             String clientId;
-            if (!isOAuthRequest(request) || isUserInfoRequest(request)) {
-                // The userinfo endpoint reads the request body itself, so request parameters are not read here.
+            if (!isOAuthRequest(request)) {
                 clientId = extractClientIDFromAuthzHeader(request);
+            } else if (isUserInfoRequest(request)) {
+                // The userinfo endpoint reads the request body itself, so request parameters are not read here.
+                clientId = extractClientIDFromBearerJWT(request);
             } else {
                 clientId = extractClientIDFromOauthRequest(request);
-                if (StringUtils.isEmpty(clientId)) {
-                    // OAuth endpoints called with only a Bearer token.
-                    clientId = extractClientIDFromAuthzHeader(request);
-                }
             }
 
             String appTenant = "";
@@ -196,16 +194,8 @@ public class OAuthAppTenantResolverValve extends ValveBase {
      */
     private String extractClientIDFromAuthzHeader(Request request) {
 
-        String bearerToken = null;
+        String bearerToken = getBearerToken(request);
         String clientId = "";
-        try {
-            bearerToken = OAuth2Util.extractBearerTokenFromAuthzHeader(request);
-        } catch (OAuthClientAuthnException e) {
-            if (LOG.isDebugEnabled()) {
-                LOG.debug("Error while extracting token from authorization header.", e);
-            }
-        }
-
         if (StringUtils.isNotBlank(bearerToken)) {
             if (OAuth2Util.isJWT(bearerToken)) {
                 clientId =  resolveClientIdFromJWT(bearerToken);
@@ -215,6 +205,28 @@ public class OAuthAppTenantResolverValve extends ValveBase {
         }
 
         return clientId;
+    }
+
+    /**
+     * Client ID of a JWT Bearer token. Opaque tokens are left to the endpoint, which resolves them without a tenant.
+     */
+    private String extractClientIDFromBearerJWT(Request request) {
+
+        String bearerToken = getBearerToken(request);
+        return StringUtils.isNotBlank(bearerToken) && OAuth2Util.isJWT(bearerToken) ?
+                resolveClientIdFromJWT(bearerToken) : "";
+    }
+
+    private String getBearerToken(Request request) {
+
+        try {
+            return OAuth2Util.extractBearerTokenFromAuthzHeader(request);
+        } catch (OAuthClientAuthnException e) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("Error while extracting token from authorization header.", e);
+            }
+            return null;
+        }
     }
 
     /**
@@ -304,6 +316,7 @@ public class OAuthAppTenantResolverValve extends ValveBase {
      */
     private boolean isUserInfoRequest(Request request) {
 
+        initContextPaths();
         String pathInfo = request.getPathInfo();
         return pathInfo != null && (pathInfo.equals(USERINFO_PATH) || pathInfo.startsWith(USERINFO_PATH + "/"))
                 && oAuth2ContextPath.equals(getMappedContextPath(request));
@@ -325,6 +338,7 @@ public class OAuthAppTenantResolverValve extends ValveBase {
      */
     private boolean isOAuth10ARequest(Request request) {
 
+        initContextPaths();
         return oAuthContextPath.equals(getMappedContextPath(request));
     }
 
@@ -344,10 +358,24 @@ public class OAuthAppTenantResolverValve extends ValveBase {
     private void initContextPaths() {
 
         if (oAuthContextPath == null) {
-            oAuthContextPath = URI.create(IdentityUtil.getServerURL("/oauth", false, true)).getPath();
+            oAuthContextPath = getContextPath("/oauth");
         }
         if (oAuth2ContextPath == null) {
-            oAuth2ContextPath = URI.create(IdentityUtil.getServerURL("/oauth2", false, true)).getPath();
+            oAuth2ContextPath = getContextPath("/oauth2");
+        }
+    }
+
+    /**
+     * Context path of an OAuth endpoint, taken from the server URL so that a web context root is kept.
+     */
+    private static String getContextPath(String endpoint) {
+
+        String serverUrl = IdentityUtil.getServerURL(endpoint, false, true);
+        try {
+            return URI.create(serverUrl).getPath();
+        } catch (IllegalArgumentException e) {
+            LOG.warn("Could not read the path of the server URL: " + serverUrl + ". Using " + endpoint + ".", e);
+            return endpoint;
         }
     }
 }
