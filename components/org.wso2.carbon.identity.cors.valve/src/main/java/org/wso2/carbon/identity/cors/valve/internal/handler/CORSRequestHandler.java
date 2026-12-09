@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020-2025, WSO2 LLC. (https://www.wso2.com).
+ * Copyright (c) 2020-2026, WSO2 LLC. (https://www.wso2.com).
  *
  * WSO2 LLC. licenses this file to you under the Apache License,
  * Version 2.0 (the "License"); you may not use this file except
@@ -262,7 +262,15 @@ public class CORSRequestHandler {
     private boolean isAllowedSubdomainOrigin(final String tenantDomain, final Origin origin)
             throws CORSManagementServiceException {
 
+        // An opaque origin such as "null" has no suffix or scheme, so it cannot be a subdomain origin.
+        if (!hasSuffixAndScheme(origin)) {
+            return false;
+        }
+
         for (Origin o : getCORSManager().getCORSOrigins(tenantDomain)) {
+            if (!hasSuffixAndScheme(o)) {
+                continue;
+            }
             if (origin.getSuffix().endsWith("." + o.getSuffix())
                     && origin.getScheme().equalsIgnoreCase(o.getScheme())) {
                 return true;
@@ -291,5 +299,16 @@ public class CORSRequestHandler {
             tenantDomain = resourceResidentTenantDomain;
         }
         return tenantDomain;
+    }
+
+    /**
+     * Check whether the specified origin has both a suffix and a scheme.
+     *
+     * @param origin The origin.
+     * @return {@code true} if the origin has a suffix and a scheme, else {@code false}.
+     */
+    private boolean hasSuffixAndScheme(final Origin origin) {
+
+        return StringUtils.isNotBlank(origin.getSuffix()) && StringUtils.isNotBlank(origin.getScheme());
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, WSO2 LLC. (https://www.wso2.com).
+ * Copyright (c) 2025-2026, WSO2 LLC. (https://www.wso2.com).
  *
  * WSO2 LLC. licenses this file to you under the Apache License,
  * Version 2.0 (the "License"); you may not use this file except
@@ -22,6 +22,7 @@ import org.apache.commons.lang.StringUtils;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.MockitoAnnotations;
+import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.DataProvider;
@@ -32,7 +33,9 @@ import org.wso2.carbon.identity.auth.service.util.AuthConfigurationUtil;
 import org.wso2.carbon.identity.cors.mgt.core.model.CORSConfiguration;
 import org.wso2.carbon.identity.cors.mgt.core.model.Origin;
 import org.wso2.carbon.identity.cors.service.CORSManager;
+import org.wso2.carbon.identity.cors.valve.constant.ErrorMessages;
 import org.wso2.carbon.identity.cors.valve.constant.Header;
+import org.wso2.carbon.identity.cors.valve.exception.CORSException;
 import org.wso2.carbon.identity.cors.valve.internal.CORSValveServiceHolder;
 import org.wso2.carbon.utils.multitenancy.MultitenantConstants;
 
@@ -44,6 +47,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mockStatic;
@@ -307,6 +311,39 @@ public class CORSRequestHandlerTest {
         }
     }
 
+    @DataProvider(name = "subdomainOriginDataProvider")
+    public Object[][] subdomainOriginDataProvider() {
+
+        return new Object[][]{
+                // requestOrigin, allowedOrigins, expectedAllowOrigin (null if the header must not be added)
+                {"null", new String[]{"https://example.com"}, null},
+                {"https://sub.example.com", new String[]{"https://example.com"}, "https://sub.example.com"},
+                {"http://sub.example.com", new String[]{"https://example.com"}, null},
+                {"https://sub.example.org", new String[]{"https://example.com"}, null},
+                {"https://sub.example.com", new String[]{"null", "https://example.com"}, "https://sub.example.com"},
+                {"https://sub.example.org", new String[]{"null"}, null},
+                {"null", new String[]{"null", "https://example.com"}, "null"},
+        };
+    }
+
+    @Test(dataProvider = "subdomainOriginDataProvider")
+    public void testHandleActualRequestWithSubdomainsAllowed(String requestOrigin, String[] allowedOrigins,
+                                                             String expectedAllowOrigin) throws Exception {
+
+        try (MockedStatic<CORSValveServiceHolder> mockedStatic = mockStatic(CORSValveServiceHolder.class)) {
+            mockSubdomainConfiguration(mockedStatic, requestOrigin, allowedOrigins);
+
+            corsRequestHandler.handleActualRequest(request, response);
+
+            if (expectedAllowOrigin == null) {
+                verify(response, never()).addHeader(eq(Header.ACCESS_CONTROL_ALLOW_ORIGIN), anyString());
+            } else {
+                verify(response).addHeader(Header.ACCESS_CONTROL_ALLOW_ORIGIN, expectedAllowOrigin);
+            }
+            verify(response).addHeader(Header.VARY, "Origin");
+        }
+    }
+
     @Test
     public void testHandlePreflightRequestWithResourceResidentTenant() throws Exception {
 
@@ -345,5 +382,43 @@ public class CORSRequestHandlerTest {
             verify(corsManager).getCORSOrigins(resourceTenant);
             verify(response).addHeader(Header.ACCESS_CONTROL_ALLOW_ORIGIN, "https://example.com");
         }
+    }
+
+    @Test
+    public void testHandlePreflightRequestWithNullOriginAndSubdomainsAllowed() throws Exception {
+
+        try (MockedStatic<CORSValveServiceHolder> mockedStatic = mockStatic(CORSValveServiceHolder.class)) {
+            mockSubdomainConfiguration(mockedStatic, "null", new String[]{"https://example.com"});
+            when(request.getHeader(Header.ACCESS_CONTROL_REQUEST_METHOD)).thenReturn("POST");
+
+            try {
+                corsRequestHandler.handlePreflightRequest(request, response);
+                Assert.fail("Expected the preflight request from the null origin to be denied.");
+            } catch (CORSException e) {
+                Assert.assertEquals(e.getMessage(), ErrorMessages.ERROR_CODE_ORIGIN_DENIED.getMessage());
+                Assert.assertEquals(e.getHttpStatusCode(),
+                        ErrorMessages.ERROR_CODE_ORIGIN_DENIED.getHttpStatusCode());
+            }
+            verify(response, never()).addHeader(startsWith("Access-Control-"), anyString());
+        }
+    }
+
+    private void mockSubdomainConfiguration(MockedStatic<CORSValveServiceHolder> mockedStatic, String requestOrigin,
+                                            String[] allowedOrigins) throws Exception {
+
+        mockedStatic.when(CORSValveServiceHolder::getInstance).thenReturn(serviceHolder);
+        when(serviceHolder.getCorsManager()).thenReturn(corsManager);
+        when(corsManager.getCORSConfiguration(anyString())).thenReturn(corsConfiguration);
+        when(corsConfiguration.isAllowAnyOrigin()).thenReturn(false);
+        when(corsConfiguration.isAllowSubdomains()).thenReturn(true);
+        when(corsConfiguration.isSupportsCredentials()).thenReturn(false);
+        when(request.getHeader(Header.ORIGIN)).thenReturn(requestOrigin);
+        when(request.getRequestURI()).thenReturn("/api/resource");
+
+        Origin[] origins = new Origin[allowedOrigins.length];
+        for (int i = 0; i < allowedOrigins.length; i++) {
+            origins[i] = new Origin(allowedOrigins[i]);
+        }
+        when(corsManager.getCORSOrigins(MultitenantConstants.SUPER_TENANT_DOMAIN_NAME)).thenReturn(origins);
     }
 }
