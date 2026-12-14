@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016-2023, WSO2 LLC. (http://www.wso2.com).
+ * Copyright (c) 2016-2026, WSO2 LLC. (https://www.wso2.com).
  *
  * WSO2 LLC. licenses this file to you under the Apache License,
  * Version 2.0 (the "License"); you may not use this file except
@@ -31,6 +31,7 @@ import org.slf4j.MDC;
 import org.wso2.carbon.base.MultitenantConstants;
 import org.wso2.carbon.base.ServerConfiguration;
 import org.wso2.carbon.context.PrivilegedCarbonContext;
+import org.wso2.carbon.identity.auth.valve.util.APIErrorResponseHandler;
 import org.wso2.carbon.identity.base.IdentityRuntimeException;
 import org.wso2.carbon.identity.context.rewrite.bean.OrganizationRewriteContext;
 import org.wso2.carbon.identity.context.rewrite.bean.RewriteContext;
@@ -55,9 +56,14 @@ import java.util.regex.Pattern;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletResponse;
+import javax.servlet.ServletContext;
 
 import static org.wso2.carbon.identity.context.rewrite.constant.RewriteConstants.ORGANIZATION_PATH_PARAM;
 import static org.wso2.carbon.identity.context.rewrite.constant.RewriteConstants.SUPER_TENANT_QUALIFIED_REQUEST;
+import static org.wso2.carbon.identity.context.rewrite.util.Utils.isWebAppDispatchAuthorized;
+import static org.wso2.carbon.identity.context.rewrite.util.Utils.isDispatchedPathAuthorized;
+import static org.wso2.carbon.identity.context.rewrite.util.Utils.resolvesToExactContext;
+import static org.wso2.carbon.identity.context.rewrite.util.Utils.isDispatchAuthorizationValidationEnabled;
 import static org.wso2.carbon.identity.context.rewrite.constant.RewriteConstants.TENANT_DOMAIN;
 import static org.wso2.carbon.identity.context.rewrite.constant.RewriteConstants.TENANT_ID;
 import static org.wso2.carbon.identity.context.rewrite.util.Utils.isAccessingOrganizationUnderSuperTenant;
@@ -270,8 +276,15 @@ public class TenantContextRewriteValve extends ValveBase {
                     }
 
                     request.getContext().setCrossContext(true);
-                    request.getServletContext().getContext(contextToForward)
-                            .getRequestDispatcher(dispatchLocation).forward(request, response);
+                    ServletContext targetContext =
+                            request.getServletContext().getContext(contextToForward);
+                    if (isDispatchAuthorizationValidationEnabled()
+                            && (!resolvesToExactContext(targetContext, contextToForward)
+                            || !isWebAppDispatchAuthorized(request, targetContext, dispatchLocation))) {
+                        APIErrorResponseHandler.handleErrorResponse(null, response, HttpServletResponse.SC_UNAUTHORIZED, null);
+                        return;
+                    }
+                    targetContext.getRequestDispatcher(dispatchLocation).forward(request, response);
                 } else {
                     String carbonWebContext = ServerConfiguration.getInstance().getFirstProperty("WebContextRoot");
                     if (requestURI.contains(carbonWebContext)) {
@@ -284,6 +297,10 @@ public class TenantContextRewriteValve extends ValveBase {
                                     .getApplicationResidentOrganizationId();
                     if (StringUtils.isNotEmpty(appResidentOrgId)) {
                         requestURI = requestURI.replace("/o/" + appResidentOrgId, "");
+                    }
+                    if (isDispatchAuthorizationValidationEnabled() && !isDispatchedPathAuthorized(request, requestURI)) {
+                        APIErrorResponseHandler.handleErrorResponse(null, response, HttpServletResponse.SC_UNAUTHORIZED, null);
+                        return;
                     }
                     request.getRequestDispatcher(requestURI).forward(request, response);
                 }
