@@ -30,9 +30,7 @@
     <version>1.12.19-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>WSO2 Carbon - Auth/Authz Modules</name>
-    <description>
-
-    </description>
+    <description>WSO2 Carbon authentication and authorization modules for REST APIs</description>
     <url>http://wso2.org</url>
 
     <scm>
