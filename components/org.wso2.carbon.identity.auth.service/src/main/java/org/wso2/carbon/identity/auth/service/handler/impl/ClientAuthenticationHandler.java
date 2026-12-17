@@ -145,13 +145,13 @@ public class ClientAuthenticationHandler extends AuthenticationHandler {
             } else {
                 String errorMessage = "Error occurred while trying to authenticate. The auth application credentials "
                         + "are not defined correctly.";
-                log.error(errorMessage);
+                log.debug(errorMessage);
                 throw new AuthenticationFailException(errorMessage);
             }
         } else {
             String errorMessage = "Error occurred while trying to authenticate. The " + HttpHeaders.AUTHORIZATION +
                     " header values are not defined correctly.";
-            log.error(errorMessage);
+            log.debug(errorMessage);
             throw new AuthenticationFailException(errorMessage);
         }
         return authenticationResult;
