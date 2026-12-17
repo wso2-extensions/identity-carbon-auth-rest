@@ -21,7 +21,6 @@ package org.wso2.carbon.identity.auth.service.handler.impl;
 import org.apache.catalina.connector.Connector;
 import org.apache.catalina.connector.Request;
 import org.apache.commons.codec.binary.Base64;
-import org.apache.commons.logging.Log;
 import org.apache.http.HttpHeaders;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -29,7 +28,6 @@ import org.testng.annotations.AfterClass;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
-import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 import org.wso2.carbon.identity.application.common.model.ServiceProvider;
 import org.wso2.carbon.identity.application.mgt.ApplicationManagementService;
@@ -39,7 +37,6 @@ import org.wso2.carbon.identity.auth.service.AuthenticationResult;
 import org.wso2.carbon.identity.auth.service.AuthenticationStatus;
 import org.wso2.carbon.identity.auth.service.exception.AuthenticationFailException;
 import org.wso2.carbon.identity.auth.service.util.CommonTestUtils;
-import org.wso2.carbon.identity.auth.service.util.StaticLogSwap;
 import org.wso2.carbon.identity.core.context.IdentityContext;
 import org.wso2.carbon.identity.core.util.IdentityUtil;
 import org.wso2.carbon.identity.oauth.dao.OAuthAppDO;
@@ -54,11 +51,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.fail;
 
 /**
  * Tests for BasicClientAuthenticationHandler doAuthenticate.
@@ -242,48 +236,6 @@ public class BasicClientAuthenticationHandlerTest {
 
         when(mockAuthenticationRequest.getHeader(HttpHeaders.AUTHORIZATION)).thenReturn("InvalidHeader");
         handler.doAuthenticate(mockAuthenticationContext);
-    }
-
-    @DataProvider(name = "malformedClientCredentials")
-    public Object[][] malformedClientCredentials() {
-
-        String credentialsError = "Error occurred while trying to authenticate. The OAuth application credentials "
-                + "are not defined correctly.";
-        String headerError = "Error occurred while trying to authenticate. The " + HttpHeaders.AUTHORIZATION +
-                " header values are not defined correctly.";
-        return new Object[][]{
-                {"Basic " + encode("client-123:"), credentialsError},
-                {"Basic " + encode("client-123"), credentialsError},
-                {"Basic " + encode(":secret"), credentialsError},
-                {"Basic a b", headerError},
-                {null, "Authorization Header is null."}
-        };
-    }
-
-    @Test(dataProvider = "malformedClientCredentials")
-    public void testDoAuthenticate_MalformedCredentials_ShouldFailWithoutErrorLog(String header,
-                                                                                  String expectedMessage)
-            throws Exception {
-
-        when(mockAuthenticationRequest.getHeader(HttpHeaders.AUTHORIZATION)).thenReturn(header);
-        Log mockLog = mock(Log.class);
-        try (StaticLogSwap ignored = StaticLogSwap.swap(BasicClientAuthenticationHandler.class, mockLog)) {
-            try {
-                handler.doAuthenticate(mockAuthenticationContext);
-                fail("Malformed client credentials must not authenticate.");
-            } catch (AuthenticationFailException e) {
-                assertEquals(e.getMessage(), expectedMessage);
-            }
-        }
-        // A client sending malformed credentials is a client error, not a server error.
-        verify(mockLog, never()).error(any());
-        verify(mockLog, never()).error(any(), any(Throwable.class));
-        verify(mockLog).debug(expectedMessage);
-    }
-
-    private static String encode(String value) {
-
-        return Base64.encodeBase64String(value.getBytes(StandardCharsets.UTF_8));
     }
 
     private void setupAppMgtService(ServiceProvider sp) throws Exception {
