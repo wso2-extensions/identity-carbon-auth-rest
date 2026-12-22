@@ -190,18 +190,18 @@ public class BasicClientAuthenticationHandler extends AuthenticationHandler {
                 } else {
                     String errorMessage = "Error occurred while trying to authenticate. The OAuth application credentials "
                             + "are not defined correctly.";
-                    log.error(errorMessage);
+                    log.debug(errorMessage);
                     throw new AuthenticationFailException(errorMessage);
                 }
             } else {
                 String errorMessage = "Error occurred while trying to authenticate. The " + HttpHeaders.AUTHORIZATION +
                         " header values are not defined correctly.";
-                log.error(errorMessage);
+                log.debug(errorMessage);
                 throw new AuthenticationFailException(errorMessage);
             }
         } else {
             String errorMessage = "Authorization Header is null.";
-            log.error(errorMessage);
+            log.debug(errorMessage);
             throw new AuthenticationFailException(errorMessage);
         }
         return authenticationResult;
